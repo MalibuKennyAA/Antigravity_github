@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1080, initial-scale=1.0" />
+<title>Japan 2027 Tokushima Campervan Loop — Daylight Travel Atlas</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1080px;
+    height: 1920px;
+    overflow: hidden;
+    background: #DCEEF7;
+    font-family: "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC", "Hiragino Sans", sans-serif;
+  }
+  canvas {
+    display: block;
+    width: 1080px;
+    height: 1920px;
+  }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+(() => {
+  const W = 1080, H = 1920;
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  // Offscreen static base-map cache for blazing fast frame renders
+  const baseCanvas = document.createElement('canvas');
+  baseCanvas.width = W;
+  baseCanvas.height = H;
+  const bctx = baseCanvas.getContext('2d');
+  let cachedCamKey = '';
+
+  // Paper grain pattern (screen-locked outside camera transform)
+  const grainCanvas = document.createElement('canvas');
+  grainCanvas.width = 160;
+  grainCanvas.height = 160;
+  const gctx = grainCanvas.getContext('2d');
+  const gimg = gctx.createImageData(160, 160);
+  let seed = 4219;
+  for (let i = 0; i < gimg.data.length; i += 4) {
+    seed = (seed * 16807) % 2147483647;
+    const v = 244 + ((seed % 11) - 5);
+    gimg.data[i] = v;
+    gimg.data[i + 1] = v - 1;
+    gimg.data[i + 2] = v - 3;
+    gimg.data[i + 3] = 255;
+  }
+  gctx.putImageData(gimg, 0, 0);
+  const grainPattern = ctx.createPattern(grainCanvas, 'repeat');
+
+  // Clean Daylight Travel Atlas Palette
+  const PAL = {
+    waterLight: '#E1F1F8',
+    waterDeep:  '#C3DFEE',
+    waterHalo1: 'rgba(130, 182, 209, 0.22)',
+    waterHalo2: 'rgba(130, 182, 209, 0.11)',
+    graticule:  'rgba(120, 160, 182, 0.28)',
+    land:       '#F7F2E7',
+    landShadow: 'rgba(92, 128, 148, 0.24)',
+    coastInk:   '#7892A3',
+    motorway:   '#E5CFA8',
+    trunk:      '#E5DEC9',
+    driveMain:  '#D94E2E',
+    drivePast:  'rgba(205, 96, 68, 0.68)',
+    ferryMain:  '#0A74A8',
+    ferryPast:  'rgba(10, 116, 168, 0.72)',
+    transitMain:'#1E8E72',
+    transitPast:'rgba(30, 142, 114, 0.72)',
+    railMain:   '#244D8E',
+    railPast:   'rgba(36, 77, 142, 0.78)',
+    cardBg:     'rgba(253, 250, 244, 0.95)',
+    cardBorder: '#D5CBB8',
+    ink:        '#192A38',
+    inkSub:     '#4B6172',
+    inkMuted:   '#6F8394',
+    accent:     '#D94E2E',
+    accentSoft: '#FCEBE6',
+    blueSoft:   '#E3F2FA',
+    tealSoft:   '#E3F5EF',
+    navySoft:   '#E5ECF7',
+    frameInk:   'rgba(102, 126, 143, 0.45)',
+  };
+
+  // Web Mercator projection helpers (normalized world coordinates [0..1])
+  function lonToX(lon) { return (lon + 180) / 360; }
+  function latToY(lat) {
+    const rad = lat * Math.PI / 180;
+    return (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2;
+  }
+
+  let ROUTES = null;
+  let MAPDATA = null;
+  let TIMELINE = null;
+  let LAND_M = [];      // Land polygons in Mercator [x, y] with bbox
+  let MOTORWAYS_M = []; // Road polylines in Mercator with bbox
+  let TRUNKS_M = [];
+  let SEG_M = [];       // Segments with precomputed Mercator pts
+
+  // Day metadata for rich bilingual session cards & highlights
+  const DAY_META = {
+    1: {
+      badge_zh: '露營車 + 南海渡輪', badge_en: 'Campervan + Ferry', badgeColor: PAL.ferryMain, badgeBg: PAL.blueSoft,
+      route_zh: '臨空城 → 和歌山港 → 南海渡輪 → 德島市',
+      route_en: 'Rinku Town → Wakayama Port → Nankai Ferry → Tokushima',
+      highlights: '取露營車・紀伊水道渡輪・阿波舞會館・眉山夜景・宿 鮎喰川綠洲',
+    },
+    2: {
+      badge_zh: '露營車自駕', badge_en: 'Campervan Drive', badgeColor: PAL.driveMain, badgeBg: PAL.accentSoft,
+      route_zh: '德島市 → 美馬老街 → 大步危 → 祖谷溪',
+      route_en: 'Tokushima → Mima Udatsu → Oboke Gorge → Iya Valley',
+      highlights: '卯建房屋老街・大步危遊覽船・祖谷蔓橋・宿 道之驛大步危',
+    },
+    3: {
+      badge_zh: '露營車自駕', badge_en: 'Campervan Drive', badgeColor: PAL.driveMain, badgeBg: PAL.accentSoft,
+      route_zh: '大步危 → 藥王寺 → 日和佐太平洋海岸',
+      route_en: 'Oboke Gorge → Yakuoji Temple → Hiwasa Coast',
+      highlights: '四國遍路藥王寺・大濱海岸・白色燈塔溫泉・宿 道之驛日和佐',
+    },
+    4: {
+      badge_zh: '露營車自駕', badge_en: 'Campervan Drive', badgeColor: PAL.driveMain, badgeBg: PAL.accentSoft,
+      route_zh: '日和佐 → 鳴門公園渦之道 → 大塚美術館',
+      route_en: 'Hiwasa → Naruto Whirlpools → Otsuka Museum',
+      highlights: '鳴門大漩渦渦之道・大塚國際美術館・宿 鳴門溫泉 RV Park',
+    },
+    5: {
+      badge_zh: '露營車自駕・跨雙橋', badge_en: 'Campervan · 2 Bridges', badgeColor: PAL.driveMain, badgeBg: PAL.accentSoft,
+      route_zh: '鳴門 → 大鳴門橋 → 淡路島 → 明石大橋 → 大阪',
+      route_en: 'Naruto → Onaruto Br. → Awaji Is. → Akashi Br. → Osaka',
+      highlights: '道之驛淡路賞明石大橋・大阪還露營車・晚上逛道頓堀',
+    },
+    6: {
+      badge_zh: '市區觀光・0 駕車', badge_en: 'City Transit · No Driving', badgeColor: PAL.transitMain, badgeBg: PAL.tealSoft,
+      route_zh: '大阪市區全日遊（大阪城・黑門市場・道頓堀）',
+      route_en: 'Osaka Full Day (Osaka Castle · Kuromon · Dotonbori)',
+      highlights: '大阪城天守閣・黑門市場美食・心齋橋自由購物・宿大阪酒店',
+    },
+    7: {
+      badge_zh: '南海機場快線', badge_en: 'Airport Express Train', badgeColor: PAL.railMain, badgeBg: PAL.navySoft,
+      route_zh: '大阪難波 → 關西國際機場（返程）',
+      route_en: 'Osaka Namba → Kansai International Airport (KIX)',
+      highlights: '酒店退房・南海特急 Rapi:t 37分鐘直達關西機場返程',
+    },
+  };
+
+  // Camera framing presets per beat: { lon, lat, zoom, mapCenterY }
+  // zoom = pixels per world-unit (256 * 2^z). At lat ~34.2, 1 deg lon ~ 92 km.
+  // For full loop (lon 133.6..135.6 = 2.0 deg), width ~960px => scale ~ 480 px/deg => worldPx = 480*360 = 172800 (z ~ 9.4)
+  const CAM_PRESETS = {
+    intro:   { lon: 134.62, lat: 34.18, z: 9.25, cy: 860 },
+    day1:    { lon: 134.92, lat: 34.21, z: 10.10, cy: 840 },
+    day2:    { lon: 134.14, lat: 33.99, z: 10.25, cy: 840 },
+    day3:    { lon: 134.16, lat: 33.81, z: 10.15, cy: 840 },
+    day4:    { lon: 134.58, lat: 33.98, z: 10.35, cy: 840 },
+    day5:    { lon: 135.03, lat: 34.43, z: 10.05, cy: 840 },
+    day6:    { lon: 135.512, lat: 34.676, z: 13.60, cy: 840 },
+    day7:    { lon: 135.37, lat: 34.55, z: 10.80, cy: 840 },
+    summary: { lon: 134.63, lat: 34.22, z: 9.10, cy: 715 },
+  };
+
+  // Key landmark callouts (bilingual)
+  const LANDMARKS = [
+    { id: 'rinku',    lon: 135.298, lat: 34.411, zh: '臨空城', en: 'Rinku Town', days: [0, 1], align: 'right' },
+    { id: 'wakayama', lon: 135.144, lat: 34.218, zh: '和歌山港', en: 'Wakayama Port', days: [1, 8], align: 'right' },
+    { id: 'ferrymid', lon: 134.865, lat: 34.132, zh: '南海渡輪', en: 'Nankai Ferry · 2h10m', days: [0, 1, 8], isSea: true, align: 'bottom' },
+    { id: 'tokushima',lon: 134.545, lat: 34.070, zh: '德島市・眉山', en: 'Tokushima · Mt. Bizan', days: [0, 1, 2, 8], align: 'left' },
+    { id: 'mima',     lon: 134.147, lat: 34.067, zh: '美馬 卯建老街', en: 'Mima Udatsu St.', days: [2], align: 'top' },
+    { id: 'oboke',    lon: 133.760, lat: 33.881, zh: '大步危峽谷', en: 'Oboke Gorge', days: [0, 2, 3, 8], align: 'left' },
+    { id: 'iya',      lon: 133.835, lat: 33.875, zh: '祖谷蔓橋', en: 'Iya Kazurabashi', days: [2], align: 'bottom' },
+    { id: 'hiwasa',   lon: 134.530, lat: 33.730, zh: '日和佐・藥王寺', en: 'Hiwasa · Yakuoji', days: [0, 3, 4, 8], align: 'bottom' },
+    { id: 'naruto',   lon: 134.642, lat: 34.236, zh: '鳴門・渦之道', en: 'Naruto Whirlpools', days: [0, 4, 5, 8], align: 'left' },
+    { id: 'otsuka',   lon: 134.638, lat: 34.233, zh: '大塚美術館', en: 'Otsuka Museum', days: [4], align: 'right' },
+    { id: 'awaji',    lon: 135.009, lat: 34.601, zh: '淡路島・明石大橋', en: 'Awaji · Akashi Br.', days: [0, 5, 8], align: 'top' },
+    { id: 'osaka',    lon: 135.502, lat: 34.669, zh: '大阪市・道頓堀', en: 'Osaka · Dotonbori', days: [0, 5, 6, 7, 8], align: 'right' },
+    { id: 'castle',   lon: 135.525, lat: 34.687, zh: '大阪城天守閣', en: 'Osaka Castle', days: [6], align: 'top' },
+    { id: 'kuromon',  lon: 135.507, lat: 34.667, zh: '黑門市場', en: 'Kuromon Market', days: [6], align: 'bottom' },
+    { id: 'kix',      lon: 135.244, lat: 34.436, zh: '關西國際機場', en: 'Kansai Airport (KIX)', days: [7, 8], align: 'right' },
+  ];
+
+  // Subtle sea/region watermarks
+  const WATERMARKS = [
+    { lon: 134.86, lat: 33.96, zh: '紀伊水道', en: 'KII CHANNEL', water: true },
+    { lon: 135.16, lat: 34.48, zh: '大阪灣', en: 'OSAKA BAY', water: true },
+    { lon: 134.46, lat: 34.50, zh: '瀨戶內海', en: 'SETO INLAND SEA', water: true },
+    { lon: 134.92, lat: 33.62, zh: '太平洋', en: 'PACIFIC OCEAN', water: true },
+    { lon: 134.84, lat: 34.39, zh: '淡路島', en: 'AWAJI', water: false },
+    { lon: 134.18, lat: 33.95, zh: '德島縣', en: 'TOKUSHIMA', water: false },
+  ];
+
+  function fmtHM(mins) {
+    const m = Math.round(mins);
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    if (h === 0) return `${r}m`;
+    if (r === 0) return `${h}h`;
+    return `${h}h ${String(r).padStart(2, '0')}m`;
+  }
+
+  function easeInOutCubic(u) {
+    u = Math.max(0, Math.min(1, u));
+    return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  }
+
+  function project(mx, my, cam) {
+    const scale = 256 * Math.pow(2, cam.z);
+    const cx = lonToX(cam.lon);
+    const cy = latToY(cam.lat);
+    return [
+      W * 0.5 + (mx - cx) * scale,
+      cam.cy + (my - cy) * scale,
+    ];
+  }
+
+  function projectLonLat(lon, lat, cam) {
+    return project(lonToX(lon), latToY(lat), cam);
+  }
+
+  function prepareGeometry() {
+    LAND_M = MAPDATA.land_polygons.map(poly => {
+      let minX = 1, maxX = 0, minY = 1, maxY = 0;
+      const pts = poly.map(p => {
+        const x = lonToX(p[0]), y = latToY(p[1]);
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        return [x, y];
+      });
+      return { pts, bbox: [minX, maxX, minY, maxY] };
+    });
+
+    const prepRoads = list => list.map(line => {
+      let minX = 1, maxX = 0, minY = 1, maxY = 0;
+      const pts = line.map(p => {
+        const x = lonToX(p[0]), y = latToY(p[1]);
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+        return [x, y];
+      });
+      return { pts, bbox: [minX, maxX, minY, maxY] };
+    });
+    MOTORWAYS_M = prepRoads(MAPDATA.roads.motorway);
+    TRUNKS_M = prepRoads(MAPDATA.roads.trunk);
+
+    SEG_M = ROUTES.segments.map(seg => ({
+      ...seg,
+      mpts: seg.pts.map(p => [lonToX(p[0]), latToY(p[1])]),
+    }));
+  }
+
+  function drawBaseMap(cam) {
+    const key = `${cam.lon.toFixed(5)}_${cam.lat.toFixed(5)}_${cam.z.toFixed(4)}_${cam.cy.toFixed(1)}`;
+    if (key === cachedCamKey) return;
+    cachedCamKey = key;
+
+    const c = bctx;
+    const scale = 256 * Math.pow(2, cam.z);
+    const cx = lonToX(cam.lon);
+    const cy = latToY(cam.lat);
+
+    // Visible Mercator frustum
+    const vMinX = cx - (W * 0.55) / scale;
+    const vMaxX = cx + (W * 0.55) / scale;
+    const vMinY = cy - (cam.cy + 120) / scale;
+    const vMaxY = cy + (H - cam.cy + 120) / scale;
+
+    // 1. Sunlit ocean radial gradient
+    const grad = c.createRadialGradient(W * 0.5, cam.cy, 80, W * 0.5, cam.cy, 1250);
+    grad.addColorStop(0, PAL.waterLight);
+    grad.addColorStop(1, PAL.waterDeep);
+    c.fillStyle = grad;
+    c.fillRect(0, 0, W, H);
+
+    // 2. Subtle lat/lon graticule
+    const stepDeg = cam.z > 12 ? 0.05 : 0.25;
+    c.strokeStyle = PAL.graticule;
+    c.lineWidth = 1;
+    c.beginPath();
+    for (let lon = 133.0; lon <= 136.0; lon += stepDeg) {
+      const [px] = projectLonLat(lon, cam.lat, cam);
+      if (px >= -20 && px <= W + 20) {
+        c.moveTo(px, 0); c.lineTo(px, H);
+      }
+    }
+    for (let lat = 33.2; lat <= 35.2; lat += stepDeg) {
+      const [, py] = projectLonLat(cam.lon, lat, cam);
+      if (py >= -20 && py <= H + 20) {
+        c.moveTo(0, py); c.lineTo(W, py);
+      }
+    }
+    c.stroke();
+
+    // Filter visible land polygons
+    const visLand = LAND_M.filter(l =>
+      l.bbox[1] >= vMinX && l.bbox[0] <= vMaxX && l.bbox[3] >= vMinY && l.bbox[2] <= vMaxY
+    );
+
+    // Helper to build combined land Path2D in screen coords
+    const landPath = new Path2D();
+    for (const l of visLand) {
+      const pts = l.pts;
+      if (pts.length < 3) continue;
+      let [x0, y0] = project(pts[0][0], pts[0][1], cam);
+      landPath.moveTo(x0, y0);
+      for (let i = 1; i < pts.length; i++) {
+        const [x, y] = project(pts[i][0], pts[i][1], cam);
+        landPath.lineTo(x, y);
+      }
+      landPath.closePath();
+    }
+
+    // 3. Concentric coastal engraved waterlines drawn UNDER land polygons
+    c.save();
+    c.lineJoin = 'round';
+    c.strokeStyle = PAL.waterHalo2;
+    c.lineWidth = 22;
+    c.stroke(landPath);
+    c.strokeStyle = PAL.waterHalo1;
+    c.lineWidth = 10;
+    c.stroke(landPath);
+    c.restore();
+
+    // 4. Fill land polygons (evenodd rule)
+    c.save();
+    c.fillStyle = PAL.land;
+    c.fill(landPath, 'evenodd');
+
+    // 5. Clip OSM context roads cleanly INSIDE land polygons!
+    c.clip(landPath, 'evenodd');
+
+    // Trunk national roads
+    c.strokeStyle = PAL.trunk;
+    c.lineWidth = cam.z > 12 ? 2.4 : 1.1;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.beginPath();
+    for (const r of TRUNKS_M) {
+      if (r.bbox[1] < vMinX || r.bbox[0] > vMaxX || r.bbox[3] < vMinY || r.bbox[2] > vMaxY) continue;
+      const pts = r.pts;
+      const [x0, y0] = project(pts[0][0], pts[0][1], cam);
+      c.moveTo(x0, y0);
+      for (let i = 1; i < pts.length; i++) {
+        const [x, y] = project(pts[i][0], pts[i][1], cam);
+        c.lineTo(x, y);
+      }
+    }
+    c.stroke();
+
+    // Expressways / Motorways
+    c.strokeStyle = PAL.motorway;
+    c.lineWidth = cam.z > 12 ? 4.2 : 2.0;
+    c.beginPath();
+    for (const r of MOTORWAYS_M) {
+      if (r.bbox[1] < vMinX || r.bbox[0] > vMaxX || r.bbox[3] < vMinY || r.bbox[2] > vMaxY) continue;
+      const pts = r.pts;
+      const [x0, y0] = project(pts[0][0], pts[0][1], cam);
+      c.moveTo(x0, y0);
+      for (let i = 1; i < pts.length; i++) {
+        const [x, y] = project(pts[i][0], pts[i][1], cam);
+        c.lineTo(x, y);
+      }
+    }
+    c.stroke();
+    c.restore();
+
+    // 6. Crisp coastline ink
+    c.save();
+    c.strokeStyle = PAL.coastInk;
+    c.lineWidth = 1.6;
+    c.lineJoin = 'round';
+    c.stroke(landPath);
+    c.restore();
+
+    // 7. Subtle cartographic sea & region watermarks
+    c.save();
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    for (const wm of WATERMARKS) {
+      if (cam.z > 12.2) continue;
+      const [px, py] = projectLonLat(wm.lon, wm.lat, cam);
+      if (px < 80 || px > W - 80 || py < 290 || py > 1340) continue;
+      c.fillStyle = wm.water ? 'rgba(65, 118, 148, 0.48)' : 'rgba(130, 122, 108, 0.45)';
+      c.font = '600 18px "Noto Sans CJK TC", sans-serif';
+      c.fillText(wm.zh, px, py);
+      c.font = '600 12px "Noto Sans CJK TC", sans-serif';
+      c.fillText(wm.en, px, py + 18);
+    }
+    c.restore();
+  }
+
+  // Interpolate point & heading along a segment by cumulative km fraction u in [0, 1]
+  function sampleSegment(seg, u) {
+    const cum = seg.cum_km;
+    const total = cum[cum.length - 1] || 1;
+    const target = Math.max(0, Math.min(1, u)) * total;
+    let lo = 0, hi = cum.length - 1;
+    while (lo < hi - 1) {
+      const mid = (lo + hi) >> 1;
+      if (cum[mid] <= target) lo = mid; else hi = mid;
+    }
+    const span = (cum[hi] - cum[lo]) || 1e-6;
+    const f = Math.max(0, Math.min(1, (target - cum[lo]) / span));
+    const p0 = seg.mpts[lo], p1 = seg.mpts[hi];
+    const mx = p0[0] + (p1[0] - p0[0]) * f;
+    const my = p0[1] + (p1[1] - p0[1]) * f;
+
+    // Heading over +/- 0.4 km window for smooth direction
+    const sampleAt = km => {
+      const tk = Math.max(0, Math.min(total, km));
+      let a = 0, b = cum.length - 1;
+      while (a < b - 1) {
+        const m = (a + b) >> 1;
+        if (cum[m] <= tk) a = m; else b = m;
+      }
+      const sp = (cum[b] - cum[a]) || 1e-6;
+      const fr = Math.max(0, Math.min(1, (tk - cum[a]) / sp));
+      return [
+        seg.mpts[a][0] + (seg.mpts[b][0] - seg.mpts[a][0]) * fr,
+        seg.mpts[a][1] + (seg.mpts[b][1] - seg.mpts[a][1]) * fr,
+      ];
+    };
+    const pBack = sampleAt(target - 0.35);
+    const pFwd = sampleAt(target + 0.35);
+    const angle = Math.atan2(pFwd[1] - pBack[1], pFwd[0] - pBack[0]);
+    return { mx, my, idx: lo, frac: f, angle };
+  }
+
+  function drawRouteSegment(seg, progress, cam, isActive, animClock) {
+    if (progress <= 0) return null;
+    const cum = seg.cum_km;
+    const total = cum[cum.length - 1] || 1;
+    const targetKm = Math.min(1, progress) * total;
+
+    const screenPts = [];
+    for (let i = 0; i < seg.mpts.length; i++) {
+      if (cum[i] <= targetKm) {
+        screenPts.push(project(seg.mpts[i][0], seg.mpts[i][1], cam));
+      } else {
+        if (i > 0) {
+          const sp = (cum[i] - cum[i - 1]) || 1e-6;
+          const f = (targetKm - cum[i - 1]) / sp;
+          const mx = seg.mpts[i - 1][0] + (seg.mpts[i][0] - seg.mpts[i - 1][0]) * f;
+          const my = seg.mpts[i - 1][1] + (seg.mpts[i][1] - seg.mpts[i - 1][1]) * f;
+          screenPts.push(project(mx, my, cam));
+        }
+        break;
+      }
+    }
+    if (screenPts.length < 2) return null;
+
+    const path = new Path2D();
+    path.moveTo(screenPts[0][0], screenPts[0][1]);
+    for (let i = 1; i < screenPts.length; i++) {
+      path.lineTo(screenPts[i][0], screenPts[i][1]);
+    }
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const wMain = isActive ? 7.5 : 5.2;
+
+    if (seg.mode === 'ferry') {
+      // Soft wake glow
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = wMain + 4;
+      ctx.setLineDash([14, 14]);
+      ctx.lineDashOffset = -animClock * 26;
+      ctx.stroke(path);
+
+      ctx.strokeStyle = isActive ? PAL.ferryMain : PAL.ferryPast;
+      ctx.lineWidth = wMain - 0.5;
+      ctx.setLineDash([14, 14]);
+      ctx.lineDashOffset = -animClock * 26;
+      ctx.stroke(path);
+    } else if (seg.mode === 'rail') {
+      // Classic railway casing + alternating dashes
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = wMain + 4;
+      ctx.stroke(path);
+
+      ctx.strokeStyle = isActive ? PAL.railMain : PAL.railPast;
+      ctx.lineWidth = wMain;
+      ctx.stroke(path);
+
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = wMain - 3.2;
+      ctx.setLineDash([11, 11]);
+      ctx.lineDashOffset = -animClock * 32;
+      ctx.stroke(path);
+    } else if (seg.mode === 'transit') {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = wMain + 3;
+      ctx.stroke(path);
+
+      ctx.strokeStyle = isActive ? PAL.transitMain : PAL.transitPast;
+      ctx.lineWidth = wMain - 0.5;
+      ctx.setLineDash([2, 11]);
+      ctx.stroke(path);
+    } else {
+      // Real vehicle driving route: crisp white casing + rich vermilion core
+      ctx.shadowColor = 'rgba(25, 42, 56, 0.22)';
+      ctx.shadowBlur = isActive ? 10 : 4;
+      ctx.shadowOffsetY = 2;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = wMain + 4.5;
+      ctx.stroke(path);
+
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = isActive ? PAL.driveMain : PAL.drivePast;
+      ctx.lineWidth = wMain;
+      ctx.stroke(path);
+    }
+    ctx.restore();
+
+    return screenPts[screenPts.length - 1];
+  }
+
+  function drawVehicleMarker(pos, mode, animClock) {
+    if (!pos) return;
+    const [x, y] = pos;
+    const pulse = 0.5 + 0.5 * Math.sin(animClock * 6.5);
+    const color = mode === 'ferry' ? PAL.ferryMain
+      : mode === 'rail' ? PAL.railMain
+      : mode === 'transit' ? PAL.transitMain
+      : PAL.driveMain;
+
+    ctx.save();
+    // Pulsing outer ring
+    ctx.beginPath();
+    ctx.arc(x, y, 22 + pulse * 12, 0, Math.PI * 2);
+    ctx.fillStyle = mode === 'ferry' ? `rgba(10, 116, 168, ${0.28 - pulse * 0.18})`
+      : mode === 'rail' ? `rgba(36, 77, 142, ${0.28 - pulse * 0.18})`
+      : mode === 'transit' ? `rgba(30, 142, 114, ${0.28 - pulse * 0.18})`
+      : `rgba(217, 78, 46, ${0.30 - pulse * 0.18})`;
+    ctx.fill();
+
+    // Solid crisp badge
+    ctx.shadowColor = 'rgba(20, 35, 50, 0.35)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, 20, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.stroke();
+    ctx.shadowColor = 'transparent';
+
+    // Crisp minimalist vector icon inside badge
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2;
+    if (mode === 'ferry') {
+      // Ship silhouette
+      ctx.beginPath();
+      ctx.moveTo(x - 10, y + 2);
+      ctx.lineTo(x + 10, y + 2);
+      ctx.lineTo(x + 7, y + 8);
+      ctx.lineTo(x - 7, y + 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillRect(x - 6, y - 5, 12, 6);
+      ctx.fillRect(x - 2, y - 9, 4, 4);
+    } else if (mode === 'rail') {
+      // Train front silhouette
+      roundRect(ctx, x - 7, y - 9, 14, 15, 3);
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.fillRect(x - 5, y - 6, 10, 5);
+      ctx.beginPath();
+      ctx.arc(x - 3.5, y + 3, 1.5, 0, Math.PI * 2);
+      ctx.arc(x + 3.5, y + 3, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (mode === 'transit') {
+      // Star / city diamond
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Campervan silhouette
+      roundRect(ctx, x - 11, y - 6, 20, 10, 2.5);
+      ctx.fill();
+      ctx.fillStyle = color;
+      ctx.fillRect(x - 8, y - 4, 6, 4);
+      ctx.fillRect(x + 1, y - 4, 5, 4);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(x - 6, y + 6, 3, 0, Math.PI * 2);
+      ctx.arc(x + 5, y + 6, 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  function boxesOverlap(a, b) {
+    return !(a[2] < b[0] || a[0] > b[2] || a[3] < b[1] || a[1] > b[3]);
+  }
+
+  function drawLandmarks(cam, activeDay, isSummary, occupied) {
+    const visible = LANDMARKS.filter(lm => lm.days.includes(activeDay));
+    ctx.save();
+    for (const lm of visible) {
+      const [px, py] = projectLonLat(lm.lon, lm.lat, cam);
+      if (px < 50 || px > W - 50 || py < 280 || py > (isSummary ? 1140 : 1345)) continue;
+
+      // Pin dot
+      if (!lm.isSea) {
+        ctx.beginPath();
+        ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fill();
+        ctx.lineWidth = 2.8;
+        ctx.strokeStyle = PAL.ink;
+        ctx.stroke();
+      }
+
+      // Measure bilingual pill label
+      ctx.font = '700 20px "Noto Sans CJK TC", sans-serif';
+      const wZh = ctx.measureText(lm.zh).width;
+      ctx.font = '600 13px "Noto Sans CJK TC", sans-serif';
+      const wEn = ctx.measureText(lm.en).width;
+      const bw = Math.max(wZh, wEn) + 22;
+      const bh = 44;
+
+      // Candidate offsets prioritized by lm.align
+      const offsets = {
+        right:  [[14, -bh / 2], [-bw - 14, -bh / 2], [-bw / 2, -bh - 14], [-bw / 2, 14]],
+        left:   [[-bw - 14, -bh / 2], [14, -bh / 2], [-bw / 2, -bh - 14], [-bw / 2, 14]],
+        top:    [[-bw / 2, -bh - 14], [-bw / 2, 14], [14, -bh / 2], [-bw - 14, -bh / 2]],
+        bottom: [[-bw / 2, 14], [-bw / 2, -bh - 14], [14, -bh / 2], [-bw - 14, -bh / 2]],
+      }[lm.align || 'right'];
+
+      let chosen = null;
+      for (const [ox, oy] of offsets) {
+        const bx = Math.max(46, Math.min(W - 46 - bw, px + ox));
+        const by = Math.max(285, Math.min((isSummary ? 1130 : 1335) - bh, py + oy));
+        const box = [bx - 4, by - 4, bx + bw + 4, by + bh + 4];
+        if (!occupied.some(ob => boxesOverlap(box, ob))) {
+          chosen = { bx, by, box };
+          break;
+        }
+      }
+      if (!chosen) continue;
+      occupied.push(chosen.box);
+
+      // Leader line if offset moved slightly
+      const cx = chosen.bx + bw / 2, cy = chosen.by + bh / 2;
+      if (!lm.isSea && Math.hypot(cx - px, cy - py) > 20) {
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(Math.max(chosen.bx, Math.min(chosen.bx + bw, px)), Math.max(chosen.by, Math.min(chosen.by + bh, py)));
+        ctx.strokeStyle = 'rgba(25, 42, 56, 0.45)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
+
+      // Label card
+      ctx.shadowColor = 'rgba(25, 42, 56, 0.14)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+      roundRect(ctx, chosen.bx, chosen.by, bw, bh, 8);
+      ctx.fillStyle = lm.isSea ? 'rgba(10, 116, 168, 0.93)' : 'rgba(255, 253, 249, 0.94)';
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = lm.isSea ? '#FFFFFF' : 'rgba(25, 42, 56, 0.25)';
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = lm.isSea ? '#FFFFFF' : PAL.ink;
+      ctx.font = '700 19px "Noto Sans CJK TC", sans-serif';
+      ctx.fillText(lm.zh, chosen.bx + 11, chosen.by + 5);
+      ctx.fillStyle = lm.isSea ? 'rgba(230, 246, 255, 0.95)' : PAL.inkSub;
+      ctx.font = '600 12.5px "Noto Sans CJK TC", sans-serif';
+      ctx.fillText(lm.en, chosen.bx + 11, chosen.by + 26);
+    }
+    ctx.restore();
+  }
+
+  function drawAtlasChrome(cam, beat, liveStats) {
+    ctx.save();
+    // Subtle outer atlas drafting frame
+    ctx.strokeStyle = PAL.frameInk;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(20, 20, W - 40, H - 40);
+
+    // Compass rose (top-left under header)
+    const crX = 76, crY = 316;
+    ctx.save();
+    ctx.translate(crX, crY);
+    ctx.beginPath();
+    ctx.arc(0, 0, 23, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(253, 250, 244, 0.90)';
+    ctx.fill();
+    ctx.strokeStyle = PAL.cardBorder;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // North needle
+    ctx.beginPath();
+    ctx.moveTo(0, -15); ctx.lineTo(5, 0); ctx.lineTo(0, -3); ctx.closePath();
+    ctx.fillStyle = PAL.driveMain; ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, -15); ctx.lineTo(-5, 0); ctx.lineTo(0, -3); ctx.closePath();
+    ctx.fillStyle = PAL.ink; ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, 13); ctx.lineTo(4, 0); ctx.lineTo(-4, 0); ctx.closePath();
+    ctx.fillStyle = '#B8C4CC'; ctx.fill();
+    ctx.font = '700 11px sans-serif';
+    ctx.fillStyle = PAL.ink;
+    ctx.textAlign = 'center';
+    ctx.fillText('N', 0, -27);
+    ctx.restore();
+
+    // True Mercator dynamic km scale bar (top-right under header)
+    const scalePxPerWorld = 256 * Math.pow(2, cam.z);
+    const metersPerWorld = 40075016.686 * Math.cos(cam.lat * Math.PI / 180);
+    const metersPerPx = metersPerWorld / scalePxPerWorld;
+    const candidates = [0.5, 1, 2, 5, 10, 20, 25, 50, 100];
+    let chosenKm = 20;
+    for (const km of candidates) {
+      const px = (km * 1000) / metersPerPx;
+      if (px >= 72 && px <= 185) { chosenKm = km; break; }
+    }
+    const barW = (chosenKm * 1000) / metersPerPx;
+    const sbX = W - 54 - barW, sbY = 308;
+    roundRect(ctx, sbX - 12, sbY - 16, barW + 24, 38, 8);
+    ctx.fillStyle = 'rgba(253, 250, 244, 0.90)';
+    ctx.fill();
+    ctx.strokeStyle = PAL.cardBorder;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = PAL.ink;
+    ctx.fillRect(sbX, sbY + 6, barW / 2, 5);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(sbX + barW / 2, sbY + 6, barW / 2, 5);
+    ctx.strokeStyle = PAL.ink;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(sbX, sbY + 6, barW, 5);
+    ctx.font = '700 13px sans-serif';
+    ctx.fillStyle = PAL.ink;
+    ctx.textAlign = 'left';
+    ctx.fillText('0', sbX, sbY + 2);
+    ctx.textAlign = 'right';
+    ctx.fillText(`${chosenKm} km`, sbX + barW, sbY + 2);
+
+    // Compact Route Legend (top-left below compass)
+    const lgX = 48, lgY = 354;
+    roundRect(ctx, lgX, lgY, 182, 92, 10);
+    ctx.fillStyle = 'rgba(253, 250, 244, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = PAL.cardBorder;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    const legItems = [
+      { label: '露營車 Campervan', color: PAL.driveMain, style: 'solid' },
+      { label: '南海渡輪 Ferry',   color: PAL.ferryMain, style: 'dash' },
+      { label: '機場快線 Express', color: PAL.railMain,  style: 'rail' },
+    ];
+    legItems.forEach((it, idx) => {
+      const ly = lgY + 20 + idx * 25;
+      ctx.save();
+      if (it.style === 'rail') {
+        ctx.strokeStyle = it.color;
+        ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(lgX + 12, ly); ctx.lineTo(lgX + 44, ly); ctx.stroke();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath(); ctx.moveTo(lgX + 12, ly); ctx.lineTo(lgX + 44, ly); ctx.stroke();
+      } else {
+        ctx.strokeStyle = it.color;
+        ctx.lineWidth = 4.2;
+        if (it.style === 'dash') ctx.setLineDash([7, 5]);
+        ctx.beginPath(); ctx.moveTo(lgX + 12, ly); ctx.lineTo(lgX + 44, ly); ctx.stroke();
+      }
+      ctx.restore();
+      ctx.font = '600 13.5px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = PAL.ink;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(it.label, lgX + 52, ly + 1);
+    });
+
+    // === TOP HEADER PLATE (y = 44..252) ===
+    ctx.shadowColor = 'rgba(25, 42, 56, 0.14)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 6;
+    roundRect(ctx, 44, 44, W - 88, 206, 18);
+    ctx.fillStyle = PAL.cardBg;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = PAL.cardBorder;
+    ctx.stroke();
+
+    // Accent strip on left edge of header
+    roundRect(ctx, 44, 44, 10, 206, 5);
+    ctx.fillStyle = PAL.driveMain;
+    ctx.fill();
+
+    // Top-left tag pill
+    const pillText = beat.day >= 1 && beat.day <= 7
+      ? `JAPAN 2027 · DAY ${beat.day} OF 7`
+      : (beat.id === 'summary' ? 'JAPAN 2027 · 7-DAY TOTALS' : 'JAPAN 2027 · ROUTE OVERVIEW');
+    roundRect(ctx, 72, 62, 290, 30, 15);
+    ctx.fillStyle = PAL.accentSoft;
+    ctx.fill();
+    ctx.font = '700 15px sans-serif';
+    ctx.fillStyle = PAL.driveMain;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pillText, 86, 77);
+
+    // Main title
+    ctx.font = '900 38px "Noto Sans CJK TC", sans-serif';
+    ctx.fillStyle = PAL.ink;
+    ctx.textBaseline = 'top';
+    ctx.fillText('日本 2027 德島露營車環線', 72, 104);
+
+    ctx.font = '600 18px "Noto Sans CJK TC", sans-serif';
+    ctx.fillStyle = PAL.inkSub;
+    ctx.fillText('Tokushima Campervan & Ferry 7-Day Loop', 72, 154);
+
+    // Live cumulative telemetry strip along bottom of header
+    ctx.strokeStyle = '#E4DCCD';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(72, 190); ctx.lineTo(W - 72, 190);
+    ctx.stroke();
+
+    const statsItems = [
+      { k: '累積距離 DISTANCE', v: `${liveStats.km.toFixed(1)} km`, c: PAL.ink },
+      { k: '累積駕車 DRIVING',  v: fmtHM(liveStats.driveMin),       c: PAL.driveMain },
+      { k: '累積交通 TRAVEL',   v: fmtHM(liveStats.travelMin),      c: PAL.ferryMain },
+    ];
+    statsItems.forEach((st, i) => {
+      const sx = 72 + i * 316;
+      ctx.font = '700 13px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = PAL.inkMuted;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(st.k, sx, 200);
+      ctx.font = '900 24px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = st.c;
+      ctx.fillText(st.v, sx, 217);
+    });
+
+    ctx.restore();
+  }
+
+  function drawSessionCard(beat, dayProgress) {
+    const dnum = beat.day;
+    ctx.save();
+
+    if (beat.id === 'intro') {
+      // Intro overview card (y = 1390..1690)
+      ctx.shadowColor = 'rgba(25, 42, 56, 0.16)';
+      ctx.shadowBlur = 20;
+      ctx.shadowOffsetY = 6;
+      roundRect(ctx, 44, 1395, W - 88, 285, 20);
+      ctx.fillStyle = PAL.cardBg;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = PAL.cardBorder;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = '800 32px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = PAL.ink;
+      ctx.fillText('5日4夜露營車 ＋ 2晚大阪｜完全不走回頭路', 74, 1425);
+
+      ctx.font = '600 20px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = PAL.inkSub;
+      ctx.fillText('Outbound: Nankai Ferry across Kii Channel  ·  Return: Onaruto & Akashi Bridges', 74, 1472);
+
+      // 3 preview pills
+      const tot = ROUTES.totals;
+      const pills = [
+        { lbl: '全程距離 Total Distance', val: `${tot.total_distance_km.toFixed(1)} km`, col: PAL.ink, bg: '#EFEAE0' },
+        { lbl: '總駕車 Driving Hours',    val: fmtHM(tot.driving_min),                   col: PAL.driveMain, bg: PAL.accentSoft },
+        { lbl: '總交通 Travelling Hours', val: fmtHM(tot.travelling_min),                col: PAL.ferryMain, bg: PAL.blueSoft },
+      ];
+      pills.forEach((p, idx) => {
+        const px = 74 + idx * 316;
+        roundRect(ctx, px, 1525, 298, 122, 14);
+        ctx.fillStyle = p.bg;
+        ctx.fill();
+        ctx.font = '700 16px "Noto Sans CJK TC", sans-serif';
+        ctx.fillStyle = PAL.inkSub;
+        ctx.fillText(p.lbl, px + 18, 1546);
+        ctx.font = '900 38px "Noto Sans CJK TC", sans-serif';
+        ctx.fillStyle = p.col;
+        ctx.fillText(p.val, px + 18, 1582);
+      });
+      ctx.restore();
+      return;
+    }
+
+    if (beat.id === 'summary') {
+      // Full Trip Totals + 7-Day Itinerary Breakdown Card (y = 1165..1705)
+      ctx.shadowColor = 'rgba(25, 42, 56, 0.18)';
+      ctx.shadowBlur = 22;
+      ctx.shadowOffsetY = 6;
+      roundRect(ctx, 44, 1165, W - 88, 535, 20);
+      ctx.fillStyle = PAL.cardBg;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = PAL.cardBorder;
+      ctx.stroke();
+
+      const tot = ROUTES.totals;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.font = '900 28px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = PAL.ink;
+      ctx.fillText('7日行程總覽・距離與交通時間統計', 74, 1190);
+      ctx.font = '600 15px sans-serif';
+      ctx.fillStyle = PAL.inkMuted;
+      ctx.textAlign = 'right';
+      ctx.fillText('REAL OSM ROADS · NANKAI FERRY · EXPRESS RAIL', W - 74, 1199);
+
+      // 3 Hero Totals Cards
+      const heroes = [
+        { k: '總距離 TOTAL DISTANCE', v: `${tot.total_distance_km.toFixed(1)} km`, sub: `駕車 ${tot.driving_distance_km} + 渡輪 ${tot.ferry_distance_km} + 鐵路/市區 ${(tot.rail_distance_km + tot.city_transit_km).toFixed(1)}`, col: PAL.ink, bg: '#EFEAE0' },
+        { k: '總駕車 DRIVING HOURS',  v: fmtHM(tot.driving_min), sub: `Days 1–5 露營車自駕`, col: PAL.driveMain, bg: PAL.accentSoft },
+        { k: '總交通 TRAVELLING HRS', v: fmtHM(tot.travelling_min), sub: `含渡輪 2h10m + 機場快線 37m`, col: PAL.ferryMain, bg: PAL.blueSoft },
+      ];
+      heroes.forEach((h, i) => {
+        const hx = 74 + i * 316;
+        roundRect(ctx, hx, 1236, 298, 126, 14);
+        ctx.fillStyle = h.bg;
+        ctx.fill();
+        ctx.textAlign = 'left';
+        ctx.font = '700 14px "Noto Sans CJK TC", sans-serif';
+        ctx.fillStyle = PAL.inkSub;
+        ctx.fillText(h.k, hx + 16, 1252);
+        ctx.font = '900 38px "Noto Sans CJK TC", sans-serif';
+        ctx.fillStyle = h.col;
+        ctx.fillText(h.v, hx + 16, 1280);
+        ctx.font = '600 12.5px "Noto Sans CJK TC", sans-serif';
+        ctx.fillStyle = PAL.inkMuted;
+        ctx.fillText(h.sub, hx + 16, 1334);
+      });
+
+      // Compact 7-day table
+      const ty0 = 1380;
+      ctx.font = '700 14px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = PAL.inkMuted;
+      ctx.textAlign = 'left';
+      ctx.fillText('天數 DAY', 78, ty0);
+      ctx.fillText('路線 ROUTE', 178, ty0);
+      ctx.textAlign = 'right';
+      ctx.fillText('距離 DIST', 720, ty0);
+      ctx.fillText('駕車 DRIVE', 855, ty0);
+      ctx.fillText('交通 TRAVEL', W - 74, ty0);
+
+      ctx.strokeStyle = '#DDD4C3';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(74, ty0 + 23); ctx.lineTo(W - 74, ty0 + 23);
+      ctx.stroke();
+
+      const shortRoutes = [
+        '臨空城 → 和歌山港 → 渡輪 → 德島市',
+        '德島市 → 美馬老街 → 大步危 → 祖谷溪',
+        '大步危 → 藥王寺 → 日和佐太平洋海岸',
+        '日和佐 → 鳴門渦之道 → 大塚美術館',
+        '鳴門 → 大鳴門橋 → 淡路島 → 大阪還車',
+        '大阪市區全日遊（大阪城・黑門市場）',
+        '大阪難波 → 關西國際機場（機場快線）',
+      ];
+      ROUTES.days.forEach((d, idx) => {
+        const ry = ty0 + 34 + idx * 39;
+        if (idx % 2 === 1) {
+          roundRect(ctx, 72, ry - 4, W - 144, 34, 6);
+          ctx.fillStyle = 'rgba(229, 222, 209, 0.42)';
+          ctx.fill();
+        }
+        ctx.textAlign = 'left';
+        ctx.font = '800 17px sans-serif';
+        ctx.fillStyle = d.day <= 5 ? PAL.driveMain : (d.day === 6 ? PAL.transitMain : PAL.railMain);
+        ctx.fillText(`Day ${d.day}`, 78, ry + 3);
+
+        ctx.font = '600 17px "Noto Sans CJK TC", sans-serif';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText(shortRoutes[idx], 178, ry + 3);
+
+        ctx.textAlign = 'right';
+        ctx.font = '700 17px sans-serif';
+        ctx.fillStyle = PAL.ink;
+        ctx.fillText(`${d.total_km.toFixed(1)} km`, 720, ry + 3);
+
+        ctx.fillStyle = d.drive_min > 0 ? PAL.driveMain : PAL.inkMuted;
+        ctx.fillText(d.drive_min > 0 ? fmtHM(d.drive_min) : '0m', 855, ry + 3);
+
+        ctx.fillStyle = PAL.ferryMain;
+        ctx.fillText(fmtHM(d.total_min), W - 74, ry + 3);
+      });
+
+      ctx.restore();
+      return;
+    }
+
+    // === PER-DAY SESSION CARD (Days 1..7, y = 1368..1695) ===
+    const meta = DAY_META[dnum];
+    const dstat = ROUTES.days.find(d => d.day === dnum);
+
+    ctx.shadowColor = 'rgba(25, 42, 56, 0.16)';
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetY = 6;
+    roundRect(ctx, 44, 1368, W - 88, 326, 20);
+    ctx.fillStyle = PAL.cardBg;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = PAL.cardBorder;
+    ctx.stroke();
+
+    // Day badge + Mode chip
+    roundRect(ctx, 72, 1392, 114, 42, 10);
+    ctx.fillStyle = meta.badgeColor;
+    ctx.fill();
+    ctx.font = '900 24px sans-serif';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`DAY ${dnum}`, 129, 1414);
+
+    // Mode chip
+    ctx.font = '700 18px "Noto Sans CJK TC", sans-serif';
+    const chipLabel = `${meta.badge_zh} · ${meta.badge_en}`;
+    const chipW = ctx.measureText(chipLabel).width + 32;
+    roundRect(ctx, 200, 1395, chipW, 36, 18);
+    ctx.fillStyle = meta.badgeBg;
+    ctx.fill();
+    ctx.fillStyle = meta.badgeColor;
+    ctx.textAlign = 'left';
+    ctx.fillText(chipLabel, 216, 1414);
+
+    // Route title (bilingual)
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = '900 31px "Noto Sans CJK TC", sans-serif';
+    ctx.fillStyle = PAL.ink;
+    ctx.fillText(meta.route_zh, 72, 1448);
+
+    ctx.font = '600 17px "Noto Sans CJK TC", sans-serif';
+    ctx.fillStyle = PAL.inkSub;
+    ctx.fillText(meta.route_en, 72, 1490);
+
+    // Highlights
+    ctx.font = '600 16.5px "Noto Sans CJK TC", sans-serif';
+    ctx.fillStyle = PAL.inkMuted;
+    ctx.fillText(`✦ ${meta.highlights}`, 72, 1519);
+
+    // Session metrics boxes (Distance | Driving Time | Travelling Time)
+    const boxes = [
+      {
+        lbl: '本段距離 SESSION DIST',
+        val: `${dstat.total_km.toFixed(1)} km`,
+        sub: dnum === 1 ? `駕車 ${dstat.drive_km} + 渡輪 ${dstat.ferry_km} km`
+          : (dnum === 6 ? '市區地鐵＋步行' : (dnum === 7 ? '南海特急 Rapi:t' : '露營車真實車道')),
+        col: PAL.ink, bg: '#EFEAE0',
+      },
+      {
+        lbl: '駕車時間 DRIVING',
+        val: dstat.drive_min > 0 ? fmtHM(dstat.drive_min) : '0m (免駕車)',
+        sub: dstat.drive_min > 0 ? 'OSRM 真實道路估算' : (dnum === 6 ? '已於 Day 5 還車' : '鐵路直達機場'),
+        col: dstat.drive_min > 0 ? PAL.driveMain : PAL.inkMuted, bg: PAL.accentSoft,
+      },
+      {
+        lbl: '總交通時間 TRAVEL',
+        val: fmtHM(dstat.total_min),
+        sub: dnum === 1 ? `含渡輪 ${fmtHM(dstat.ferry_min)}` : (dnum === 7 ? '難波站直達關西機場' : (dnum === 6 ? '市區交通約35分' : '純行車時間')),
+        col: PAL.ferryMain, bg: PAL.blueSoft,
+      },
+    ];
+    boxes.forEach((b, i) => {
+      const bx = 72 + i * 316;
+      roundRect(ctx, bx, 1554, 300, 96, 12);
+      ctx.fillStyle = b.bg;
+      ctx.fill();
+      ctx.font = '700 13px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = PAL.inkSub;
+      ctx.fillText(b.lbl, bx + 14, 1565);
+      ctx.font = '900 29px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = b.col;
+      ctx.fillText(b.val, bx + 14, 1588);
+      ctx.font = '600 12.5px "Noto Sans CJK TC", sans-serif';
+      ctx.fillStyle = PAL.inkMuted;
+      ctx.fillText(b.sub, bx + 14, 1625);
+    });
+
+    // 7-Day mini progress strip along bottom of card
+    for (let i = 1; i <= 7; i++) {
+      const segW = (W - 144 - 6 * 8) / 7;
+      const sx = 72 + (i - 1) * (segW + 8);
+      roundRect(ctx, sx, 1666, segW, 12, 6);
+      ctx.fillStyle = '#E5DDD0';
+      ctx.fill();
+      if (i < dnum) {
+        roundRect(ctx, sx, 1666, segW, 12, 6);
+        ctx.fillStyle = PAL.driveMain;
+        ctx.fill();
+      } else if (i === dnum) {
+        roundRect(ctx, sx, 1666, Math.max(12, segW * dayProgress), 12, 6);
+        ctx.fillStyle = meta.badgeColor;
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
+
+  function drawCaptionBar(beat, t) {
+    if (t < beat.voice_start - 0.1 || t > beat.voice_end + 0.35) {
+      if (beat.id !== 'summary') return;
+    }
+    ctx.save();
+    roundRect(ctx, 44, 1718, W - 88, 108, 16);
+    ctx.fillStyle = 'rgba(20, 34, 48, 0.90)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 25px "Noto Sans CJK TC", sans-serif';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(beat.caption_zh, W / 2, 1756, W - 128);
+
+    ctx.font = '500 17px "Noto Sans CJK TC", sans-serif';
+    ctx.fillStyle = '#CFE4F2';
+    ctx.fillText(beat.caption_en, W / 2, 1796, W - 128);
+    ctx.restore();
+  }
+
+  function getCameraAt(t) {
+    const beats = TIMELINE.beats;
+    let idx = 0;
+    for (let i = 0; i < beats.length; i++) {
+      if (t >= beats[i].start) idx = i;
+    }
+    const beat = beats[idx];
+    const prev = idx > 0 ? beats[idx - 1] : beat;
+    const cFrom = CAM_PRESETS[prev.id];
+    const cTo = CAM_PRESETS[beat.id];
+
+    const glideDur = 0.85;
+    const localT = t - beat.start;
+    const u = idx === 0 ? 1.0 : easeInOutCubic(Math.min(1, localT / glideDur));
+
+    return {
+      cam: {
+        lon: cFrom.lon + (cTo.lon - cFrom.lon) * u,
+        lat: cFrom.lat + (cTo.lat - cFrom.lat) * u,
+        z:   cFrom.z   + (cTo.z   - cFrom.z)   * u,
+        cy:  cFrom.cy  + (cTo.cy  - cFrom.cy)  * u,
+      },
+      beat,
+      localT,
+      uGlide: u,
+    };
+  }
+
+  window.renderAtTime = function renderAtTime(t) {
+    const { cam, beat, localT } = getCameraAt(t);
+
+    // 1. Draw cached static base map
+    drawBaseMap(cam);
+    ctx.drawImage(baseCanvas, 0, 0);
+
+    // 2. Compute per-segment progress and live cumulative stats
+    let activePos = null;
+    let activeMode = 'drive';
+    let liveKm = 0, liveDriveMin = 0, liveTravelMin = 0;
+    let dayProgress = 0;
+
+    if (beat.id === 'intro') {
+      // Gently preview full route outline in pale dashed line during intro
+      const previewU = Math.min(1, localT / Math.max(1.5, beat.duration * 0.78));
+      const nSeg = SEG_M.length;
+      const totalF = previewU * nSeg;
+      SEG_M.forEach((seg, idx) => {
+        const p = Math.max(0, Math.min(1, totalF - idx));
+        if (p > 0) drawRouteSegment(seg, p, cam, false, t);
+      });
+      liveKm = ROUTES.totals.total_distance_km * previewU;
+      liveDriveMin = ROUTES.totals.driving_min * previewU;
+      liveTravelMin = ROUTES.totals.travelling_min * previewU;
+    } else if (beat.id === 'summary') {
+      // Full completed loop rendered crisply!
+      for (const seg of SEG_M) {
+        drawRouteSegment(seg, 1.0, cam, true, t);
+      }
+      liveKm = ROUTES.totals.total_distance_km;
+      liveDriveMin = ROUTES.totals.driving_min;
+      liveTravelMin = ROUTES.totals.travelling_min;
+      dayProgress = 1.0;
+    } else {
+      const activeDay = beat.day;
+      // Draw completed past days first
+      for (const seg of SEG_M) {
+        if (seg.day < activeDay) {
+          drawRouteSegment(seg, 1.0, cam, false, t);
+          liveKm += seg.distance_km;
+          if (seg.mode === 'drive') liveDriveMin += seg.duration_min;
+          liveTravelMin += seg.duration_min;
+        }
+      }
+
+      // Animate current day's segment(s) smoothly after camera begins settling
+      const animStart = 0.55;
+      const animEnd = Math.max(animStart + 1.0, beat.duration - 0.55);
+      dayProgress = easeInOutCubic((localT - animStart) / (animEnd - animStart));
+
+      const todaySegs = SEG_M.filter(s => s.day === activeDay);
+      const todayTotalKm = todaySegs.reduce((a, s) => a + s.distance_km, 0) || 1;
+      let kmBudget = dayProgress * todayTotalKm;
+
+      for (const seg of todaySegs) {
+        const segProg = Math.max(0, Math.min(1, kmBudget / (seg.distance_km || 1)));
+        kmBudget -= seg.distance_km;
+        if (segProg > 0) {
+          const tip = drawRouteSegment(seg, segProg, cam, true, t);
+          if (tip) {
+            activePos = tip;
+            activeMode = seg.mode;
+          }
+          liveKm += seg.distance_km * segProg;
+          if (seg.mode === 'drive') liveDriveMin += seg.duration_min * segProg;
+          liveTravelMin += seg.duration_min * segProg;
+        }
+      }
+    }
+
+    // 3. Vehicle marker
+    if (activePos && beat.day >= 1 && beat.day <= 7) {
+      drawVehicleMarker(activePos, activeMode, t);
+    }
+
+    // 4. Screen-locked subtle cotton-paper grain (outside camera transform)
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = grainPattern;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+
+    // 5. Landmarks with collision avoidance
+    const occupied = [
+      [0, 0, W, 275],            // top header
+      [30, 265, 240, 445],       // compass + legend
+      [W - 260, 265, W, 345],    // scale bar
+      [0, beat.id === 'summary' ? 1150 : 1355, W, H], // bottom card + captions
+    ];
+    drawLandmarks(cam, beat.day, beat.id === 'summary', occupied);
+
+    // 6. Atlas header, chrome, session/summary card, and bilingual captions
+    drawAtlasChrome(cam, beat, { km: liveKm, driveMin: liveDriveMin, travelMin: liveTravelMin });
+    drawSessionCard(beat, dayProgress);
+    drawCaptionBar(beat, t);
+  };
+
+  async function init() {
+    const [rRes, mRes, tRes] = await Promise.all([
+      fetch('/data/routes.json'),
+      fetch('/data/map_data.json'),
+      fetch('/audio/timeline.json'),
+    ]);
+    ROUTES = await rRes.json();
+    MAPDATA = await mRes.json();
+    TIMELINE = await tRes.json();
+    prepareGeometry();
+    window.__TIMELINE__ = TIMELINE;
+    window.__READY__ = true;
+    window.renderAtTime(0);
+  }
+  init().catch(err => {
+    window.__ERROR__ = String(err);
+    console.error(err);
+  });
+})();
+</script>
+</body>
+</html>

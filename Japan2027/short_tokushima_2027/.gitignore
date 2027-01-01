@@ -1,0 +1,6 @@
+# Ignore duplicate MP4 and regenerable intermediate audio/QA build artifacts
+output/*.mp4
+audio/clips/
+audio/clips_paced/
+audio/final_audio_master.m4a
+qa/beat_*.png

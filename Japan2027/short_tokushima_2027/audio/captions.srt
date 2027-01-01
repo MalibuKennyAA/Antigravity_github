@@ -1,0 +1,44 @@
+1
+00:00:00,140 --> 00:00:05,972
+日本 2027 德島露營車 7 日環線・全程不走回頭路
+Japan 2027 Tokushima 7-Day Campervan Loop — No Backtracking
+
+2
+00:00:06,332 --> 00:00:14,492
+Day 1｜臨空城→和歌山港→南海渡輪→德島市（99.5km・行車54分鐘＋渡輪2小時10分）
+Day 1 · Rinku → Wakayama → Nankai Ferry → Tokushima (99.5 km · Drive 54m + Ferry 2h 10m)
+
+3
+00:00:14,852 --> 00:00:22,364
+Day 2｜德島→美馬卯建老街→大步危→祖谷蔓橋（119.9km・揸車2小時06分）
+Day 2 · Tokushima → Mima → Oboke Gorge → Iya Valley (119.9 km · Drive 2h 06m)
+
+4
+00:00:22,724 --> 00:00:30,644
+Day 3｜大步危→藥王寺→日和佐太平洋海岸（155.8km・揸車2小時50分）
+Day 3 · Oboke → Yakuoji Temple → Hiwasa Coast (155.8 km · Drive 2h 50m)
+
+5
+00:00:31,004 --> 00:00:38,636
+Day 4｜日和佐→鳴門渦之道→大塚國際美術館（92.6km・揸車1小時46分）
+Day 4 · Hiwasa → Naruto Whirlpools → Otsuka Museum (92.6 km · Drive 1h 46m)
+
+6
+00:00:38,996 --> 00:00:46,484
+Day 5｜鳴門→大鳴門橋→淡路島→明石大橋→大阪（134.4km・揸車2小時22分）
+Day 5 · Naruto → Awaji Island → Akashi Bridge → Osaka (134.4 km · Drive 2h 22m)
+
+7
+00:00:46,844 --> 00:00:52,724
+Day 6｜大阪市區全日遊・大阪城・黑門市場（市區交通約35分鐘・0 駕車）
+Day 6 · Osaka City Day · Castle & Kuromon Market (11.1 km · Transit 35m · No Driving)
+
+8
+00:00:53,084 --> 00:00:58,796
+Day 7｜大阪難波→關西國際機場・機場快線（42.8km・37分鐘）
+Day 7 · Osaka Namba → Kansai Airport Express (42.8 km · Train 37m)
+
+9
+00:00:59,236 --> 00:01:07,852
+總距離 656.1 km｜駕車 9小時58分｜總交通 13小時20分
+Total 656.1 km · Driving 9h 58m · Travelling 13h 20m
