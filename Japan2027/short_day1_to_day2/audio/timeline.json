@@ -1,0 +1,88 @@
+{
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "total_duration": 48.956,
+  "total_frames": 1469,
+  "voice": "zh-HK-WanLungNeural",
+  "beats": [
+    {
+      "id": "intro",
+      "leg_idx": -1,
+      "start": 0.0,
+      "voice_start": 0.15,
+      "voice_end": 6.558,
+      "end": 6.808,
+      "duration": 6.808,
+      "audio_file": "/home/antigravity/MalibuKennyAA/Antigravity_github/Japan2027/short_day1_to_day2/audio/clips/01_intro.mp3",
+      "text": "日本德島Day 1住宿去Day 2住宿全攻略！由鮎喰川RV Park出發，穿越吉野川山谷直入大步危同祖谷溪！",
+      "caption_zh": "Day 1 住宿 → Day 2 住宿｜德島美馬・大步危・祖谷溪真實路線",
+      "caption_en": "Day 1 RV Park → Day 2 RV Stop · Mima, Oboke Gorge & Iya Valley"
+    },
+    {
+      "id": "leg1",
+      "leg_idx": 0,
+      "start": 6.808,
+      "voice_start": 6.958,
+      "voice_end": 15.358,
+      "end": 15.638,
+      "duration": 8.83,
+      "audio_file": "/home/antigravity/MalibuKennyAA/Antigravity_github/Japan2027/short_day1_to_day2/audio/clips/02_leg1.mp3",
+      "text": "第一段，由Day 1住宿鮎喰川綠洲出發，沿國道318號同吉野川北岸向西行，38.8公里、揸車40分鐘到達美馬卯建房屋老街！",
+      "caption_zh": "第 1 段｜RV Park 鮎喰川綠洲 → 美馬 卯建老街（38.8km・40分鐘）",
+      "caption_en": "Leg 1 · RV Park Akuigawa → Mima Udatsu Street (38.8 km · 40m)"
+    },
+    {
+      "id": "leg2",
+      "leg_idx": 1,
+      "start": 15.638,
+      "voice_start": 15.788,
+      "voice_end": 23.804,
+      "end": 24.084,
+      "duration": 8.446,
+      "audio_file": "/home/antigravity/MalibuKennyAA/Antigravity_github/Japan2027/short_day1_to_day2/audio/clips/03_leg2.mp3",
+      "text": "第二段，離開美馬接上德島自動車道，再轉國道32號沿峽谷前行，56.1公里、54分鐘直達大步危峽谷遊覽船！",
+      "caption_zh": "第 2 段｜美馬 卯建老街 → 大步危峽谷遊覽船（56.1km・54分鐘）",
+      "caption_en": "Leg 2 · Mima Udatsu → Oboke Gorge Boat via Tokushima Expwy (56.1 km · 54m)"
+    },
+    {
+      "id": "leg3",
+      "leg_idx": 2,
+      "start": 24.084,
+      "voice_start": 24.234,
+      "voice_end": 31.242,
+      "end": 31.522,
+      "duration": 7.438,
+      "audio_file": "/home/antigravity/MalibuKennyAA/Antigravity_github/Japan2027/short_day1_to_day2/audio/clips/04_leg3.mp3",
+      "text": "第三段，橫過大步危橋沿縣道45號蜿蜒上山入祖谷溪，只需12.6公里、15分鐘就到秘境祖谷蔓橋！",
+      "caption_zh": "第 3 段｜大步危峽谷遊覽船 → 祖谷蔓橋（12.6km・15分鐘）",
+      "caption_en": "Leg 3 · Oboke Gorge Boat → Iya Kazurabashi Vine Bridge (12.6 km · 15m)"
+    },
+    {
+      "id": "leg4",
+      "leg_idx": 3,
+      "start": 31.522,
+      "voice_start": 31.672,
+      "voice_end": 38.44,
+      "end": 38.72,
+      "duration": 7.198,
+      "audio_file": "/home/antigravity/MalibuKennyAA/Antigravity_github/Japan2027/short_day1_to_day2/audio/clips/05_leg4.mp3",
+      "text": "第四段，由祖谷蔓橋沿山路折返大步危，12.3公里、15分鐘就抵達Day 2住宿：道之驛大步危Lapis Oboke！",
+      "caption_zh": "第 4 段｜祖谷蔓橋 → Day 2 住宿 道之驛大步危（12.3km・15分鐘）",
+      "caption_en": "Leg 4 · Iya Kazurabashi → Day 2 Stay: Michi-no-Eki Oboke (12.3 km · 15m)"
+    },
+    {
+      "id": "summary",
+      "leg_idx": 4,
+      "start": 38.72,
+      "voice_start": 38.94,
+      "voice_end": 47.556,
+      "end": 48.956,
+      "duration": 10.236,
+      "audio_file": "/home/antigravity/MalibuKennyAA/Antigravity_github/Japan2027/short_day1_to_day2/audio/clips/06_summary.mp3",
+      "text": "Day 1住宿去Day 2住宿四段真實車程，總距離119.8公里，總揸車時間2小時04分！收藏路線，德島露營車輕鬆自駕！",
+      "caption_zh": "全日四段總計：119.8 km｜總駕車時間 2小時04分",
+      "caption_en": "All 4 Legs Total: 119.8 km · Driving Time 2h 04m"
+    }
+  ]
+}

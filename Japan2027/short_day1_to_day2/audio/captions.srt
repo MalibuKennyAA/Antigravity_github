@@ -1,0 +1,29 @@
+1
+00:00:00,150 --> 00:00:06,558
+Day 1 住宿 → Day 2 住宿｜德島美馬・大步危・祖谷溪真實路線
+Day 1 RV Park → Day 2 RV Stop · Mima, Oboke Gorge & Iya Valley
+
+2
+00:00:06,958 --> 00:00:15,358
+第 1 段｜RV Park 鮎喰川綠洲 → 美馬 卯建老街（38.8km・40分鐘）
+Leg 1 · RV Park Akuigawa → Mima Udatsu Street (38.8 km · 40m)
+
+3
+00:00:15,788 --> 00:00:23,804
+第 2 段｜美馬 卯建老街 → 大步危峽谷遊覽船（56.1km・54分鐘）
+Leg 2 · Mima Udatsu → Oboke Gorge Boat via Tokushima Expwy (56.1 km · 54m)
+
+4
+00:00:24,234 --> 00:00:31,242
+第 3 段｜大步危峽谷遊覽船 → 祖谷蔓橋（12.6km・15分鐘）
+Leg 3 · Oboke Gorge Boat → Iya Kazurabashi Vine Bridge (12.6 km · 15m)
+
+5
+00:00:31,672 --> 00:00:38,440
+第 4 段｜祖谷蔓橋 → Day 2 住宿 道之驛大步危（12.3km・15分鐘）
+Leg 4 · Iya Kazurabashi → Day 2 Stay: Michi-no-Eki Oboke (12.3 km · 15m)
+
+6
+00:00:38,940 --> 00:00:47,556
+全日四段總計：119.8 km｜總駕車時間 2小時04分
+All 4 Legs Total: 119.8 km · Driving Time 2h 04m
